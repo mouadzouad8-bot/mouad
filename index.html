@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AZRAR 3D - Ultimate Pro Engine</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #05070a;
+            color: #fff;
+            user-select: none;
+        }
+
+        #start-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, rgba(22,27,34,0.9) 0%, rgba(5,7,10,0.98) 100%);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 999; text-align: center;
+        }
+
+        .btn-start {
+            background: linear-gradient(45deg, #ff9900, #ff4500);
+            color: #fff; border: none; padding: 18px 50px;
+            font-size: 1.5rem; font-weight: bold; border-radius: 30px;
+            cursor: pointer; box-shadow: 0 0 35px rgba(255, 153, 0, 0.7);
+            transition: 0.3s transform ease; margin-top: 25px;
+        }
+
+        .btn-start:hover { transform: scale(1.08); }
+
+        #hud {
+            position: absolute; top: 20px; right: 20px; left: 20px;
+            display: flex; justify-content: space-between; align-items: center;
+            pointer-events: none; z-index: 10;
+        }
+
+        .stat-box {
+            background: rgba(10, 14, 20, 0.85);
+            border: 2px solid #ff9900; padding: 12px 25px;
+            border-radius: 12px; box-shadow: 0 0 20px rgba(255, 153, 0, 0.3);
+            backdrop-filter: blur(8px);
+        }
+
+        .hp-bar-container {
+            width: 220px; height: 14px; background: #222;
+            border-radius: 10px; overflow: hidden; margin-top: 6px;
+        }
+
+        .hp-bar {
+            width: 100%; height: 100%;
+            background: linear-gradient(90deg, #ff3333, #ff9900);
+        }
+
+        #instructions {
+            position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%); background: rgba(0, 0, 0, 0.85);
+            border: 1px solid #00d2ff; padding: 12px 30px;
+            border-radius: 30px; text-align: center; font-size: 14px;
+            pointer-events: none; z-index: 10;
+        }
+
+        .key {
+            background: #00d2ff; color: #000; padding: 2px 7px;
+            border-radius: 4px; font-weight: bold; margin: 0 2px;
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="start-overlay">
+        <h1 style="color: #ff9900; font-size: 4.2rem; margin: 0; text-shadow: 0 0 25px #ff9900;">AZRAR</h1>
+        <p style="color: #00d2ff; font-size: 1.3rem; margin-top: 10px;">عالم الأختام الخمسة — محرك المنظور الثالث الاحترافي</p>
+        <button class="btn-start" onclick="startGame()">▶ ابدأ اللعب (Third-Person)</button>
+    </div>
+
+    <div id="hud">
+        <div class="stat-box">
+            <h3 style="margin:0; color:#ff9900;">معاد (Mouad)</h3>
+            <div class="hp-bar-container">
+                <div id="hp-fill" class="hp-bar"></div>
+            </div>
+        </div>
+        <div class="stat-box" style="text-align: left;">
+            <h4 style="margin:0; color:#00d2ff;">المنطقة: العاصمة برتوتة</h4>
+            <small id="status-text">اقترب من الشخصيات المضيئة للحديث معها!</small>
+        </div>
+    </div>
+
+    <div id="instructions">
+        التحرك بالبطل: <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> | 
+        تدوير الكاميرا: <span class="key">تحريك الماوس</span> | 
+        ضرب بالسيف: <span class="key">النقرة اليسرى</span> | 
+        سحر النار: <span class="key">Space</span>
+    </div>
+
+    <div id="game-container"></div>
+
+    <script>
+        let gameStarted = false;
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playSound(type) {
+            if (!gameStarted) return;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+
+            if (type === 'sword') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(500, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(120, audioCtx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+            } else if (type === 'fire') {
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(180, audioCtx.currentTime);
+                osc.frequency.linearRampToValueAtTime(800, audioCtx.currentTime + 0.35);
+                gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.35);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.35);
+            }
+        }
+
+        // --- Three.js Engine Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0e17);
+        scene.fog = new THREE.FogExp2(0x0a0e17, 0.01);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.getElementById('game-container').appendChild(renderer.domElement);
+
+        // --- الإضاءة السينمائية ---
+        const ambientLight = new THREE.AmbientLight(0xfff5e6, 0.4);
+        scene.add(ambientLight);
+
+        const mainLight = new THREE.DirectionalLight(0xff9900, 1.4);
+        mainLight.position.set(30, 50, 20);
+        mainLight.castShadow = true;
+        scene.add(mainLight);
+
+        // --- 1. بناء البطل "معاد" (3D Character System) ---
+        const playerGroup = new THREE.Group();
+
+        // جسم البطل
+        const bodyGeo = new THREE.CylinderGeometry(0.5, 0.4, 2);
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1d2430, roughness: 0.3 });
+        const playerBody = new THREE.Mesh(bodyGeo, bodyMat);
+        playerBody.position.y = 1;
+        playerGroup.add(playerBody);
+
+        // رأس البطل
+        const headGeo = new THREE.SphereGeometry(0.4);
+        const headMat = new THREE.MeshStandardMaterial({ color: 0xffdbac });
+        const playerHead = new THREE.Mesh(headGeo, headMat);
+        playerHead.position.y = 2.2;
+        playerGroup.add(playerHead);
+
+        // سيف البطل الذهبي المربوط بظهر/يد معاد
+        const swordGeo = new THREE.BoxGeometry(0.1, 1.6, 0.2);
+        const swordMat = new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.9, roughness: 0.1 });
+        const playerSword = new THREE.Mesh(swordGeo, swordMat);
+        playerSword.position.set(0.6, 1.2, 0.2);
+        playerSword.rotation.z = -0.3;
+        playerGroup.add(playerSword);
+
+        // هالة الأختام الخمسة حول قدمي معاد
+        const sealRingGeo = new THREE.RingGeometry(0.8, 1.1, 32);
+        const sealRingMat = new THREE.MeshBasicMaterial({ color: 0xff9900, side: THREE.DoubleSide });
+        const sealRing = new THREE.Mesh(sealRingGeo, sealRingMat);
+        sealRing.rotation.x = Math.PI / 2;
+        sealRing.position.y = 0.05;
+        playerGroup.add(sealRing);
+
+        scene.add(playerGroup);
+
+        // --- 2. بناء بيئة المدينة الجذابة ---
+        const floorGeo = new THREE.PlaneGeometry(250, 250);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x161c24, roughness: 0.8 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        // أبراج ومباني ذهبية
+        function buildTower(x, z, h) {
+            const group = new THREE.Group();
+            const b = new THREE.Mesh(new THREE.BoxGeometry(8, h, 8), new THREE.MeshStandardMaterial({ color: 0x222a35 }));
+            b.position.y = h / 2;
+            group.add(b);
+
+            const dome = new THREE.Mesh(new THREE.ConeGeometry(5, 6, 8), new THREE.MeshStandardMaterial({ color: 0xff9900, metalness: 0.6 }));
+            dome.position.y = h + 3;
+            group.add(dome);
+
+            group.position.set(x, 0, z);
+            scene.add(group);
+        }
+
+        buildTower(-25, -30, 25);
+        buildTower(25, -30, 30);
+        buildTower(-30, 20, 20);
+        buildTower(30, 20, 22);
+
+        // --- 3. تصميم الشخصيات الواضحة جداً (NPCs مع هالات إضاءة نيون) ---
+        const npcs = [];
+        function createProNPC(name, x, z, bodyColor, auraColor) {
+            const group = new THREE.Group();
+
+            // الجسم
+            const b = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 2.2), new THREE.MeshStandardMaterial({ color: bodyColor }));
+            b.position.y = 1.1;
+            group.add(b);
+
+            // الرأس
+            const h = new THREE.Mesh(new THREE.SphereGeometry(0.45), new THREE.MeshStandardMaterial({ color: 0xffdbac }));
+            h.position.y = 2.4;
+            group.add(h);
+
+            // عمامة سحرية
+            const t = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.15, 8, 16), new THREE.MeshStandardMaterial({ color: auraColor }));
+            t.rotation.x = Math.PI/2;
+            t.position.y = 2.7;
+            group.add(t);
+
+            // هالة ضوئية كروية فوق رأس الشخصية لتكون واضحة ومكشوفة للعين من بعيد!
+            const aura = new THREE.Mesh(new THREE.OctahedronGeometry(0.7), new THREE.MeshBasicMaterial({ color: auraColor, wireframe: true }));
+            aura.position.y = 3.6;
+            group.add(aura);
+
+            // إضاءة موقعية موجهة على الشخصية
+            const light = new THREE.PointLight(auraColor, 2, 8);
+            light.position.y = 2;
+            group.add(light);
+
+            group.position.set(x, 0, z);
+            scene.add(group);
+            npcs.push({ group: group, name: name, auraMesh: aura });
+        }
+
+        // تم وضع الشخصيات بالقرب من البطل مباشرة عند البدء!
+        createProNPC("الرفيق موحى (سياف الأرض)", 5, -8, 0x2e7d32, 0x00ff88);
+        createProNPC("صهيب (مقاتل الرياح)", -6, -8, 0x0288d1, 0x00d2ff);
+        createProNPC("حارس العاصمة برتوتة", 0, -18, 0xd32f2f, 0xff3333);
+
+        // --- 4. نظام التحكم بالمنظور الثالث (Third Person Control System) ---
+        let keys = {};
+        let mouseX = 0;
+        let cameraAngle = 0;
+
+        document.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
+        document.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === document.body && gameStarted) {
+                cameraAngle -= e.movementX * 0.003;
+            }
+        });
+
+        function startGame() {
+            document.getElementById('start-overlay').style.display = 'none';
+            document.body.requestPointerLock();
+            gameStarted = true;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        // ضرب بسيف البطل
+        window.addEventListener('click', () => {
+            if (gameStarted) {
+                if (document.pointerLockElement !== document.body) {
+                    document.body.requestPointerLock();
+                } else {
+                    playSound('sword');
+                    playerSword.rotation.z = 1.2;
+                    setTimeout(() => playerSword.rotation.z = -0.3, 180);
+                }
+            }
+        });
+
+        // إطلاق ختم النار السحري (Space)
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && gameStarted) {
+                playSound('fire');
+                const fb = new THREE.Mesh(new THREE.SphereGeometry(0.7), new THREE.MeshBasicMaterial({ color: 0xff6600 }));
+                fb.position.copy(playerGroup.position);
+                fb.position.y = 1.5;
+                scene.add(fb);
+
+                const moveDir = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), playerGroup.rotation.y);
+                let dist = 0;
+                const fly = setInterval(() => {
+                    fb.position.addScaledVector(moveDir, 0.7);
+                    dist += 0.7;
+                    if (dist > 25) { scene.remove(fb); clearInterval(fly); }
+                }, 16);
+            }
+        });
+
+        // --- Game Loop التحديث والحركة ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (gameStarted) {
+                const moveSpeed = 0.14;
+                let moveVector = new THREE.Vector3(0, 0, 0);
+
+                if (keys['w'] || keys['arrowup']) moveVector.z -= moveSpeed;
+                if (keys['s'] || keys['arrowdown']) moveVector.z += moveSpeed;
+                if (keys['a'] || keys['arrowleft']) moveVector.x -= moveSpeed;
+                if (keys['d'] || keys['arrowright']) moveVector.x += moveSpeed;
+
+                if (moveVector.length() > 0) {
+                    // تحريك معاد باتجاه اتجاه الكاميرا
+                    moveVector.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraAngle);
+                    playerGroup.position.add(moveVector);
+
+                    // تدوير وجه معاد باتجاه الحركة
+                    const targetAngle = Math.atan2(moveVector.x, moveVector.z);
+                    playerGroup.rotation.y = targetAngle + Math.PI;
+                }
+
+                // الكاميرا تتبع البطل معاد من الخلف (Third-Person Camera)
+                const cameraDistance = 7;
+                camera.position.x = playerGroup.position.x + Math.sin(cameraAngle) * cameraDistance;
+                camera.position.z = playerGroup.position.z + Math.cos(cameraAngle) * cameraDistance;
+                camera.position.y = playerGroup.position.y + 3.8;
+                camera.lookAt(playerGroup.position.x, playerGroup.position.y + 1.5, playerGroup.position.z);
+
+                // حركة الهالات والشخصيات المضيئة
+                sealRing.rotation.z += 0.02;
+                npcs.forEach(npc => {
+                    npc.auraMesh.rotation.y += 0.03;
+                    npc.auraMesh.rotation.x += 0.02;
+
+                    // الاقتراب والتفاعل
+                    const d = playerGroup.position.distanceTo(npc.group.position);
+                    if (d < 4) {
+                        npc.group.lookAt(playerGroup.position.x, npc.group.position.y, playerGroup.position.z);
+                        document.getElementById('status-text').innerText = `تتحدث الآن مع: ${npc.name}`;
+                    }
+                });
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
